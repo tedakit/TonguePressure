@@ -40,7 +40,7 @@ dialog{max-width:min(550px,92vw);color:inherit}dialog::backdrop{background:#082c
 <div class="stats"><span id="total"></span><span id="available"></span><span id="online"></span></div>
 <form><i data-icon="search"></i><input id="q" type="search" aria-label="جست‌وجوی مقالات" placeholder="جست‌وجو در متن PDF، عنوان، نویسنده و برچسب‌ها" autocomplete="off"><select id="scope" aria-label="محدودهٔ جست‌وجو"><option value="all">همه‌جا</option><option value="pdf">فقط متن PDF</option><option value="meta">فقط مشخصات</option></select><button class="primary">جست‌وجو</button></form><div class="choices"><label><input id="phrase" type="checkbox">عین عبارت</label><span>برای دیدن بخش مرتبط از متن، شمارهٔ صفحه را انتخاب کنید.</span></div>
 <div class="quick"></div></div></div></header><div id="drivebar"><strong>گوگل درایو</strong><span id="driveCount"></span><a href="https://drive.google.com/drive/folders/1vjMD4k4ltxzSpHbn_4xiw7KhWPZ0EtnJ?usp=sharing" rel="noopener noreferrer" target="_blank">JMS / TPM</a><a href="https://drive.google.com/drive/folders/1dGWQnsZeb_oR_nF9B9PC6pl2xRi2LEDG?usp=sharing" rel="noopener noreferrer" target="_blank">IOPI</a><a href="https://drive.google.com/drive/folders/19rHSxwrlQ5bc-LF1uCg7B2ohVbwE3WqF?usp=sharing" rel="noopener noreferrer" target="_blank">سایر دستگاه‌ها</a><a href="https://drive.google.com/drive/folders/1AYDkx-Ona2kLhUPd3MLvEVWANVxJE9sV?usp=sharing" rel="noopener noreferrer" target="_blank">نسخهٔ تک‌فایلی (۱٫۵۷ گیگابایت)</a></div>
-<main id="results"><aside><div class="row"><h2><i data-icon="filter"></i>فیلترها</h2><button class="mobile" aria-expanded="false"><i data-icon="filter"></i>فیلترها</button><button id="clear">پاک کردن همه</button></div><div class="filters"></div></aside>
+<div id="loadingText" role="status" style="margin:12px auto;color:#164a74;font-size:14px"><span id="textState">در حال دریافت متن مقاله‌ها… جست‌وجو در مشخصات مقاله‌ها فعال است.</span> <button id="retryText" hidden style="color:#0061ac;text-decoration:underline">تلاش دوباره</button></div><main id="results"><aside><div class="row"><h2><i data-icon="filter"></i>فیلترها</h2><button class="mobile" aria-expanded="false"><i data-icon="filter"></i>فیلترها</button><button id="clear">پاک کردن همه</button></div><div class="filters"></div></aside>
 <section><div class="bar"><h2>مقالات <span id="found" aria-live="polite"></span></h2><select id="order" aria-label="مرتب‌سازی"><option value="new">جدیدترین</option><option value="old">قدیمی‌ترین</option><option value="title">به‌ترتیب عنوان</option></select></div>
 <div id="report" hidden role="status"></div><div class="tags" id="selection"></div><div id="cards"></div><button id="more" class="primary">نمایش مقالات بیشتر</button></section></main>
 <button id="up" aria-label="بازگشت به جست‌وجو" hidden><i data-icon="up"></i></button>
@@ -102,8 +102,37 @@ function metadata(q){
  return all.filter((x,i)=>active.every(([id,[key]])=>x[key].includes($(id).value))&&(!$('status').value||!!x.pdf===($('status').value==='yes'))&&(!$('fromYear').value||x.year>=$('fromYear').value)&&(!$('toYear').value||x.year<=$('toYear').value)&&(/^(19|20)\d{2}$/.test(query)?x.year===query:/^(doi org |doi )?10 \d{4,9} /.test(query)?norm(x.doi)===query.replace(/^doi (org )?/,''):/^(pmid ?)?\d{7,9}$/.test(query)?x.pmid===query.replace(/^pmid ?/,''):words.every(w=>index[i][0].includes(w)||(w.length>3&&index[i][1].includes(w)))))
 }
 const ocrPages={"79":[43,44,46],"120":[4],"177":[13],"269":[18],"324":[15],"434":[24,25,26,27,28,29,30],"944":[13],"973":[36],"986":[5],"988":[41,42,43],"995":[26],"1011":[29,30,31],"1023":[23],"1155":[25],"1225":[20],"1333":[1],"1341":[1,2,3,4,5,6],"1360":[1,2],"1421":[3],"1431":[1,2,3,4,5,6,7,8,9,10,11],"1446":[11]}
-const corpus=JSON.parse($('pages').textContent)
-$('pages').remove()
+let corpus=null, warm=()=>{}
+const loadText=async()=>{
+ const state=$('textState'),retry=$('retryText')
+ retry.hidden=true
+ state.textContent='در حال دریافت متن مقاله‌ها… جست‌وجو در مشخصات مقاله‌ها فعال است.'
+ try{
+ const parts=await Promise.all(['pages-1.json','pages-2.json'].map(async name=>{
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),120000)
+ try{
+ const res=await fetch(new URL(name,document.baseURI),{signal:controller.signal})
+ if(!res.ok)throw Error(name+' '+res.status)
+ return await res.json()
+ }finally{clearTimeout(timeout)}
+ }))
+ const combined=Object.assign(Object.create(null),...parts)
+ if(!all.every(x=>!x.pdf||(Array.isArray(combined[x.ref])&&combined[x.ref].length&&combined[x.ref].every(t=>typeof t==='string'))))throw Error('Missing PDF text')
+ corpus=combined
+ }catch(err){
+ console.error(err)
+ state.textContent=location.protocol==='file:'?'برای جست‌وجو در متن، این نسخه را از روی سایت باز کنید.':'متن مقاله‌ها دریافت نشد. فعلاً فقط مشخصات مقاله‌ها جست‌وجو می‌شود.'
+ retry.hidden=false
+ return
+ }
+ $('loadingText').hidden=true
+ $('scope').querySelector('[value="pdf"]').disabled=false
+ last=''
+ if($('q').value.trim())render()
+ warm()
+}
+$('scope').querySelector('[value="pdf"]').disabled=true
+$('retryText').onclick=loadText
 const normalized=Object.create(null)
 const pageNorm=s=>norm(s).replace(/\btpm\s*0([12])(?=e?\b)/g,'tpm0$1')
 let last='',hits=new Map(),mode='all',terms=[],exact=false,timer
@@ -125,10 +154,10 @@ if(window.requestIdleCallback){
   }
   if(nextDoc<all.length)requestIdleCallback(preparePages)
  }
- window.addEventListener('load',()=>requestIdleCallback(preparePages))
+ warm=()=>requestIdleCallback(preparePages)
 }
 function searchPages(q){
- mode=$('scope').value
+ mode=corpus?$('scope').value:'meta'
  const term=pageNorm(q)
  exact=$('phrase').checked
  const cacheKey=JSON.stringify([term,exact,mode])
@@ -245,4 +274,5 @@ document.addEventListener('click',e=>{
  }
 })
 render()
+loadText()
 })();</script></html>
